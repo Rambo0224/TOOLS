@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>股价走势复盘</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Source+Serif+4:wght@600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Price Review Studio</p>
+        <h1>Excel 导入复盘</h1>
+        <p class="hero-copy">导入你的历史价格 Excel，自动识别日期与 OHLC 列，支持折线、K 线、时间滑块、双击标注、画线和导出图片。</p>
+      </div>
+      <div class="status-card">
+        <span>状态</span>
+        <strong id="statusChip">等待导入</strong>
+      </div>
+    </header>
+
+    <section class="panel import-panel">
+      <div class="panel-head">
+        <div>
+          <p class="section-tag">Import</p>
+          <h2>导入数据</h2>
+        </div>
+        <p class="section-desc">支持 `.xlsx` 和 `.xls`。最少需要 `日期` 和 `收盘` 列；如果同时存在开高低收，则可以切换 K 线。</p>
+      </div>
+
+      <div class="import-grid">
+        <div class="field field-file">
+          <label for="excelInput">Excel 文件</label>
+          <input id="excelInput" type="file" accept=".xlsx,.xls">
+        </div>
+
+        <div class="field compact-field">
+          <label for="chartType">图表类型</label>
+          <select id="chartType">
+            <option value="line">折线图</option>
+            <option value="candlestick">K 线图</option>
+          </select>
+        </div>
+
+        <button id="uploadButton" class="primary-button">导入并绘图</button>
+        <button id="downloadButton" class="ghost-button">下载图片</button>
+      </div>
+    </section>
+
+    <section class="panel summary-panel">
+      <div class="summary-main">
+        <p class="summary-label">当前文件</p>
+        <h2 id="symbolTitle">尚未导入</h2>
+      </div>
+
+      <div class="summary-metrics">
+        <div class="metric-tile">
+          <span>开始日期</span>
+          <strong id="startDate">-</strong>
+        </div>
+        <div class="metric-tile">
+          <span>结束日期</span>
+          <strong id="endDate">-</strong>
+        </div>
+        <div class="metric-tile">
+          <span>总数据点</span>
+          <strong id="pointCount">-</strong>
+        </div>
+        <div class="metric-tile">
+          <span>K 线支持</span>
+          <strong id="providerName">-</strong>
+        </div>
+        <div class="metric-tile">
+          <span>识别列</span>
+          <strong id="resolverName">-</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel chart-panel">
+      <div class="panel-head chart-head">
+        <div>
+          <p class="section-tag">Chart</p>
+          <h2>历史价格走势</h2>
+        </div>
+        <p class="section-desc">默认模式下双击图上点位可添加气泡；切换到绘图模式后可以画实线、虚线和自由画笔。</p>
+      </div>
+
+      <div class="tool-strip">
+        <button class="tool-button active" data-tool="none">选择</button>
+        <button class="tool-button" data-tool="line">实线</button>
+        <button class="tool-button" data-tool="dashed">虚线</button>
+        <button class="tool-button" data-tool="pen">画笔</button>
+        <button class="tool-button" data-tool="eraser">橡皮</button>
+        <button class="tool-button" data-tool="textbox">文本框</button>
+        <label class="color-picker-wrap">
+          <span>线条颜色</span>
+          <input id="drawingColor" type="color" value="#173a63">
+        </label>
+        <button class="tool-button" id="clearDrawingsButton">清空画线</button>
+      </div>
+
+      <div class="chart-stage" id="chartStage">
+        <div id="chart" class="chart"></div>
+        <canvas id="drawingCanvas" class="drawing-canvas"></canvas>
+        <svg id="annotationSvg" class="annotation-svg"></svg>
+        <div id="annotationLayer" class="annotation-layer"></div>
+      </div>
+
+      <p class="chart-tip">操作说明：滚轮和底部滑块可以调整时间区间；双击图上点位添加文本气泡；右键气泡或文本框可删除；绘图模式下拖拽即可落线或手绘。</p>
+    </section>
+  </div>
+
+  <div id="annotationModal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modalTitle">添加气泡说明</h3>
+      <p id="annotationMeta" class="annotation-meta"></p>
+      <textarea id="annotationText" rows="4" placeholder="输入你对这个位置的观察，例如：放量突破、财报拐点、政策催化。"></textarea>
+      <div class="modal-actions">
+        <button id="cancelAnnotation" class="ghost-button">取消</button>
+        <button id="saveAnnotation" class="primary-button">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
