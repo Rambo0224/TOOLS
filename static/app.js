@@ -1,741 +1,1180 @@
-const excelInput = document.getElementById("excelInput");
-const chartType = document.getElementById("chartType");
-const uploadButton = document.getElementById("uploadButton");
-const downloadButton = document.getElementById("downloadButton");
-const clearDrawingsButton = document.getElementById("clearDrawingsButton");
-const drawingColor = document.getElementById("drawingColor");
-const statusChip = document.getElementById("statusChip");
-const symbolTitle = document.getElementById("symbolTitle");
-const resolverName = document.getElementById("resolverName");
-const startDate = document.getElementById("startDate");
-const endDate = document.getElementById("endDate");
-const pointCount = document.getElementById("pointCount");
-const providerName = document.getElementById("providerName");
-const annotationModal = document.getElementById("annotationModal");
-const annotationMeta = document.getElementById("annotationMeta");
-const annotationText = document.getElementById("annotationText");
-const modalTitle = document.getElementById("modalTitle");
-const saveAnnotation = document.getElementById("saveAnnotation");
-const cancelAnnotation = document.getElementById("cancelAnnotation");
-const chartStage = document.getElementById("chartStage");
-const drawingCanvas = document.getElementById("drawingCanvas");
-const annotationSvg = document.getElementById("annotationSvg");
-const annotationLayer = document.getElementById("annotationLayer");
-const toolButtons = Array.from(document.querySelectorAll(".tool-button[data-tool]"));
+const elements = {
+  excelInput: document.getElementById("excelInput"),
+  uploadButton: document.getElementById("uploadButton"),
+  downloadButton: document.getElementById("downloadButton"),
+  statusChip: document.getElementById("statusChip"),
+  symbolTitle: document.getElementById("symbolTitle"),
+  startDate: document.getElementById("startDate"),
+  endDate: document.getElementById("endDate"),
+  pointCount: document.getElementById("pointCount"),
+  metricCount: document.getElementById("metricCount"),
+  selectedMetricCount: document.getElementById("selectedMetricCount"),
+  selectAllMetricsButton: document.getElementById("selectAllMetricsButton"),
+  clearMetricSelectionButton: document.getElementById("clearMetricSelectionButton"),
+  refreshChartButton: document.getElementById("refreshChartButton"),
+  primaryMetricSelect: document.getElementById("primaryMetricSelect"),
+  chartModeSelect: document.getElementById("chartModeSelect"),
+  formulaMetricA: document.getElementById("formulaMetricA"),
+  formulaMetricB: document.getElementById("formulaMetricB"),
+  formulaExpression: document.getElementById("formulaExpression"),
+  formulaName: document.getElementById("formulaName"),
+  createDerivedMetricButton: document.getElementById("createDerivedMetricButton"),
+  metricConfigPanel: document.getElementById("metricConfigPanel"),
+  chartStage: document.getElementById("chartStage"),
+  chartDom: document.getElementById("chart"),
+  cursorReadout: document.getElementById("cursorReadout"),
+  cursorDate: document.getElementById("cursorDate"),
+  cursorPrice: document.getElementById("cursorPrice"),
+  drawingCanvas: document.getElementById("drawingCanvas"),
+  annotationSvg: document.getElementById("annotationSvg"),
+  annotationLayer: document.getElementById("annotationLayer"),
+  annotationModal: document.getElementById("annotationModal"),
+  modalTitle: document.getElementById("modalTitle"),
+  annotationMeta: document.getElementById("annotationMeta"),
+  annotationText: document.getElementById("annotationText"),
+  cancelAnnotation: document.getElementById("cancelAnnotation"),
+  saveAnnotation: document.getElementById("saveAnnotation"),
+  drawingColor: document.getElementById("drawingColor"),
+  clearDrawingsButton: document.getElementById("clearDrawingsButton"),
+  toolButtons: Array.from(document.querySelectorAll(".tool-button[data-tool]")),
+};
 
-const chart = echarts.init(document.getElementById("chart"));
-const drawingCtx = drawingCanvas.getContext("2d");
+const state = {
+  rows: [],
+  dates: [],
+  uploadMeta: null,
+  metricsMeta: [],
+  metricSettings: {},
+  primaryMetricKey: "",
+  chartMode: "multi",
+  renderedSeries: [],
+  drawingMode: "none",
+  drawings: [],
+  annotations: [],
+  textboxes: [],
+  overlayHeight: 0,
+  draftDrawing: null,
+  activeDrag: null,
+  pendingEditor: null,
+};
 
-let historyData = [];
-let annotations = [];
-let textboxes = [];
-let pendingAnnotation = null;
-let hasCandlestick = false;
-let drawingMode = "none";
-let drawings = [];
-let activeDrawing = null;
-let draggingOverlay = null;
-let overlayIdCounter = 1;
+const chart = echarts.init(elements.chartDom, null, { renderer: "canvas" });
+const drawingCtx = elements.drawingCanvas.getContext("2d");
 
-function nextOverlayId() {
-  overlayIdCounter += 1;
-  return `overlay-${overlayIdCounter}`;
+function setStatus(text) {
+  elements.statusChip.textContent = text;
 }
 
-function setStatus(text, danger = false) {
-  statusChip.textContent = text;
-  statusChip.style.color = danger ? "#b94c3b" : "#173a63";
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
-function resizeDrawingCanvas() {
-  const rect = chartStage.getBoundingClientRect();
-  const ratio = window.devicePixelRatio || 1;
-  drawingCanvas.width = rect.width * ratio;
-  drawingCanvas.height = rect.height * ratio;
-  drawingCanvas.style.width = `${rect.width}px`;
-  drawingCanvas.style.height = `${rect.height}px`;
-  drawingCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
-
-  annotationSvg.setAttribute("width", `${rect.width}`);
-  annotationSvg.setAttribute("height", `${rect.height}`);
-  annotationSvg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
-
-  redrawDrawings();
-  renderOverlayLayer();
+function getMetricMeta(key) {
+  return state.metricsMeta.find((item) => item.key === key) || null;
 }
 
-function buildSeries(type) {
-  if (type === "candlestick" && hasCandlestick) {
-    return [{
-      name: "日K",
+function getVisibleMetricKeys() {
+  return Object.entries(state.metricSettings)
+    .filter(([, config]) => config.visible)
+    .map(([key]) => key);
+}
+
+function syncPrimaryMetricKey() {
+  const options = Array.from(elements.primaryMetricSelect.options).map((item) => item.value);
+  if (options.includes(elements.primaryMetricSelect.value)) {
+    state.primaryMetricKey = elements.primaryMetricSelect.value;
+    return state.primaryMetricKey;
+  }
+  state.primaryMetricKey = options[0] || "";
+  elements.primaryMetricSelect.value = state.primaryMetricKey;
+  return state.primaryMetricKey;
+}
+
+function hasCandlestickData() {
+  return Boolean(state.uploadMeta?.hasCandlestick && state.uploadMeta?.ohlc);
+}
+
+function getOhlcKeys() {
+  return state.uploadMeta?.ohlc || {};
+}
+
+function syncChartMode() {
+  if (state.chartMode === "candlestick" && !hasCandlestickData()) {
+    state.chartMode = "multi";
+  }
+  if (elements.chartModeSelect.value !== state.chartMode) {
+    elements.chartModeSelect.value = state.chartMode;
+  }
+  return state.chartMode;
+}
+
+function updateChartModeControl() {
+  const candlestickAvailable = hasCandlestickData();
+  const candlestickOption = elements.chartModeSelect.querySelector('option[value="candlestick"]');
+  if (candlestickOption) {
+    candlestickOption.disabled = !candlestickAvailable;
+    candlestickOption.textContent = candlestickAvailable ? "K 线" : "K 线（需开高低收）";
+  }
+  elements.chartModeSelect.disabled = !state.rows.length;
+  syncChartMode();
+}
+
+function rebuildMetricSelectors() {
+  const visible = new Set(getVisibleMetricKeys());
+  const source = state.metricsMeta.length ? state.metricsMeta : [];
+  const buildOptions = (select, includeAllLabel) => {
+    const current = select.value;
+    const markup = source
+      .map((meta) => {
+        const suffix = includeAllLabel && !visible.has(meta.key) ? "（未显示）" : "";
+        return `<option value="${meta.key}">${escapeHtml(meta.label)}${suffix}</option>`;
+      })
+      .join("");
+    select.innerHTML = markup;
+    if (source.some((meta) => meta.key === current)) {
+      select.value = current;
+    }
+  };
+  buildOptions(elements.primaryMetricSelect, true);
+  buildOptions(elements.formulaMetricA, false);
+  buildOptions(elements.formulaMetricB, false);
+  syncPrimaryMetricKey();
+}
+
+function updateSummary(meta) {
+  elements.symbolTitle.textContent = meta?.filename || "尚未导入";
+  elements.startDate.textContent = meta?.startDate || "-";
+  elements.endDate.textContent = meta?.endDate || "-";
+  elements.pointCount.textContent = meta?.points ?? "-";
+  elements.metricCount.textContent = meta?.metricCount ?? "-";
+  elements.selectedMetricCount.textContent = getVisibleMetricKeys().length || "-";
+}
+
+function buildMetricPanel() {
+  if (!state.metricsMeta.length) {
+    elements.metricConfigPanel.className = "metric-config-panel empty-state";
+    elements.metricConfigPanel.textContent = "导入 Excel 后，这里会列出所有可绘图指标。";
+    return;
+  }
+  elements.metricConfigPanel.className = "metric-config-panel";
+  elements.metricConfigPanel.innerHTML = state.metricsMeta.map((meta) => {
+    const config = state.metricSettings[meta.key];
+    const badge = meta.derived ? '<span class="metric-badge">Derived</span>' : "";
+    return `
+      <div class="metric-config-row" data-key="${meta.key}">
+        <label class="metric-toggle">
+          <input type="checkbox" data-role="visible" ${config.visible ? "checked" : ""}>
+          <span class="metric-label-stack">
+            <strong>${escapeHtml(meta.label)}</strong>
+            ${badge}
+          </span>
+        </label>
+        <label class="metric-inline-field">
+          <span>轴</span>
+          <select data-role="axis">
+            <option value="left" ${config.axis === "left" ? "selected" : ""}>左轴</option>
+            <option value="right" ${config.axis === "right" ? "selected" : ""}>右轴</option>
+          </select>
+        </label>
+        <label class="metric-inline-field">
+          <span>图形</span>
+          <select data-role="type">
+            <option value="line" ${config.type === "line" ? "selected" : ""}>折线</option>
+            <option value="bar" ${config.type === "bar" ? "selected" : ""}>柱状</option>
+          </select>
+        </label>
+      </div>
+    `;
+  }).join("");
+}
+
+function syncMetricSettingsFromPanel() {
+  const rows = Array.from(elements.metricConfigPanel.querySelectorAll(".metric-config-row"));
+  rows.forEach((row) => {
+    const key = row.dataset.key;
+    const config = state.metricSettings[key];
+    if (!config) return;
+    const visibleInput = row.querySelector('[data-role="visible"]');
+    const axisSelect = row.querySelector('[data-role="axis"]');
+    const typeSelect = row.querySelector('[data-role="type"]');
+    if (visibleInput) config.visible = visibleInput.checked;
+    if (axisSelect) config.axis = axisSelect.value;
+    if (typeSelect) config.type = typeSelect.value;
+  });
+}
+
+function applyMetricSelectionChanges(options = {}) {
+  syncMetricSettingsFromPanel();
+  rebuildMetricSelectors();
+  buildMetricPanel();
+  renderChart();
+  if (options.statusText) {
+    setStatus(options.statusText);
+  }
+}
+
+function getSeriesColor(index, type) {
+  const palette = ["#173a63", "#9f5b3d", "#2f6a5c", "#7f4b6c", "#8b7a3b", "#476a91", "#6d5b48"];
+  if (type === "bar") {
+    return palette[index % palette.length] + "cc";
+  }
+  return palette[index % palette.length];
+}
+
+function renderChart() {
+  const activeMode = syncChartMode();
+  const ohlcKeys = getOhlcKeys();
+  const hiddenInCandlestick = new Set(Object.values(ohlcKeys));
+  const visibleMeta = state.metricsMeta.filter((meta) => {
+    if (!state.metricSettings[meta.key]?.visible) return false;
+    if (activeMode === "candlestick" && hiddenInCandlestick.has(meta.key)) return false;
+    return true;
+  });
+  const metricSeries = visibleMeta.map((meta, index) => {
+    const config = state.metricSettings[meta.key];
+    const isPrimary = meta.key === syncPrimaryMetricKey();
+    return {
+      name: meta.label,
+      key: meta.key,
+      label: meta.label,
+      yAxisIndex: config.axis === "right" ? 1 : 0,
+      type: config.type,
+      itemStyle: { color: getSeriesColor(index, config.type) },
+      lineStyle: { width: isPrimary ? 3.2 : 2 },
+      emphasis: { focus: "series" },
+      symbol: config.type === "line" ? "circle" : "none",
+      symbolSize: isPrimary ? 6 : 4,
+      smooth: false,
+      data: state.rows.map((row) => row.metrics[meta.key]),
+    };
+  });
+
+  const series = [];
+  if (activeMode === "candlestick" && hasCandlestickData()) {
+    const { open, close, low, high } = ohlcKeys;
+    series.push({
+      name: "K 线",
       type: "candlestick",
-      data: historyData.map((item) => [item.open, item.close, item.low, item.high]),
+      yAxisIndex: 0,
       itemStyle: {
         color: "#c75b39",
         color0: "#1f7a63",
         borderColor: "#c75b39",
         borderColor0: "#1f7a63",
       },
-    }];
+      emphasis: { focus: "series" },
+      data: state.rows.map((row) => ([
+        row.metrics[open],
+        row.metrics[close],
+        row.metrics[low],
+        row.metrics[high],
+      ])),
+    });
   }
 
-  return [{
-    name: "收盘价",
-    type: "line",
-    smooth: false,
-    symbol: "none",
-    lineStyle: {
-      color: "#173a63",
-      width: 2,
-    },
-    areaStyle: {
-      color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-        { offset: 0, color: "rgba(23, 58, 99, 0.14)" },
-        { offset: 1, color: "rgba(23, 58, 99, 0.01)" },
-      ]),
-    },
-    data: historyData.map((item) => item.close),
-  }];
-}
-
-function renderChart() {
-  if (!historyData.length) {
-    chart.clear();
-    redrawDrawings();
-    renderOverlayLayer();
-    return;
-  }
-
-  const type = chartType.value === "candlestick" && hasCandlestick ? "candlestick" : "line";
-  const dates = historyData.map((item) => item.date);
+  state.renderedSeries = [...series, ...metricSeries];
 
   chart.setOption({
-    backgroundColor: "transparent",
-    animationDuration: 250,
-    textStyle: {
-      fontFamily: "IBM Plex Sans, Noto Sans SC, sans-serif",
-    },
-    tooltip: {
-      trigger: "axis",
-      axisPointer: { type: "cross" },
-      borderColor: "#d7dce2",
-      borderWidth: 1,
-      backgroundColor: "rgba(255,255,255,0.96)",
-      textStyle: { color: "#17212f" },
-      formatter(params) {
-        if (!params.length) {
-          return "";
-        }
-        const point = historyData[params[0].dataIndex];
-        return [
-          point.date,
-          `开盘: ${point.open ?? "-"}`,
-          `收盘: ${point.close ?? "-"}`,
-          `最低: ${point.low ?? "-"}`,
-          `最高: ${point.high ?? "-"}`,
-          `成交量: ${point.volume ?? "-"}`,
-        ].join("<br/>");
-      },
-    },
-    grid: {
-      left: 58,
-      right: 28,
-      top: 26,
-      bottom: 104,
-    },
+    animation: false,
+    grid: { left: 72, right: 72, top: 36, bottom: 92 },
+    legend: { top: 4, textStyle: { color: "#5f6b7a", fontSize: 11 } },
+    tooltip: { show: false },
     xAxis: {
       type: "category",
-      data: dates,
-      boundaryGap: type === "candlestick",
-      axisLine: { lineStyle: { color: "#cfd5dc" } },
-      axisLabel: { color: "#6b7683" },
+      data: state.dates,
+      boundaryGap: true,
+      axisLabel: { color: "#5f6b7a" },
+      axisLine: { lineStyle: { color: "#bfc6d0" } },
     },
-    yAxis: {
-      scale: true,
-      axisLine: { show: false },
-      axisLabel: { color: "#6b7683" },
-      splitLine: { lineStyle: { color: "#eceff3" } },
-    },
-    dataZoom: [
-      { type: "inside", start: 70, end: 100 },
+    yAxis: [
       {
-        type: "slider",
-        bottom: 26,
-        height: 42,
-        start: 70,
-        end: 100,
-        borderColor: "#dfe4ea",
-        fillerColor: "rgba(23, 58, 99, 0.12)",
-        backgroundColor: "#f5f7f9",
-        handleStyle: { color: "#173a63" },
+        type: "value",
+        position: "left",
+        axisLabel: { color: "#5f6b7a" },
+        splitLine: { lineStyle: { color: "#ece7dd" } },
+      },
+      {
+        type: "value",
+        position: "right",
+        axisLabel: { color: "#5f6b7a" },
+        splitLine: { show: false },
       },
     ],
-    series: buildSeries(type),
+    dataZoom: [
+      { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: true },
+      { type: "slider", xAxisIndex: 0, height: 32, bottom: 20, borderColor: "#d9dde3", brushSelect: false },
+    ],
+    series: state.renderedSeries,
   }, true);
 
-  resizeDrawingCanvas();
+  updateSummary({
+    filename: elements.symbolTitle.textContent,
+    startDate: state.dates[0] || "-",
+    endDate: state.dates[state.dates.length - 1] || "-",
+    points: state.rows.length || "-",
+    metricCount: state.metricsMeta.length || "-",
+  });
+  resizeOverlay();
+  renderDrawings();
+  renderAnnotations();
 }
 
-function getAnchorPixel(annotation) {
-  const rawIndex = historyData.findIndex((item) => item.date === annotation.date);
-  if (rawIndex === -1) {
-    return null;
+function nearestIndex(rawValue) {
+  if (!state.dates.length) return -1;
+  const numeric = Number(rawValue);
+  if (!Number.isFinite(numeric)) return -1;
+  return Math.max(0, Math.min(state.dates.length - 1, Math.round(numeric)));
+}
+
+function getIndexFromChartPixel(x, y) {
+  if (!chart.containPixel({ gridIndex: 0 }, [x, y])) {
+    return -1;
   }
-  const pixel = chart.convertToPixel({ seriesIndex: 0 }, [rawIndex, annotation.price]);
-  if (!pixel || Number.isNaN(pixel[0]) || Number.isNaN(pixel[1])) {
-    return null;
+
+  let raw = null;
+  try {
+    raw = chart.convertFromPixel({ gridIndex: 0 }, [x, y]);
+  } catch {
+    raw = null;
   }
-  return { x: pixel[0], y: pixel[1] };
-}
 
-function clampOverlayPosition(box) {
-  const rect = chartStage.getBoundingClientRect();
-  box.x = Math.max(8, Math.min(box.x, rect.width - box.width));
-  box.y = Math.max(8, Math.min(box.y, rect.height - box.height));
-}
+  let index = nearestIndex(Array.isArray(raw) ? raw[0] : raw);
+  if (index >= 0) {
+    return index;
+  }
 
-function renderOverlayLayer() {
-  annotationLayer.innerHTML = "";
-  annotationSvg.innerHTML = "";
+  try {
+    raw = chart.convertFromPixel({ xAxisIndex: 0 }, x);
+  } catch {
+    raw = null;
+  }
 
-  annotations.forEach((annotation) => {
-    const anchor = getAnchorPixel(annotation);
-    if (!anchor) {
-      return;
+  index = nearestIndex(Array.isArray(raw) ? raw[0] : raw);
+  if (index >= 0) {
+    return index;
+  }
+
+  const fallbackPixels = state.dates.map((_, itemIndex) => {
+    try {
+      return chart.convertToPixel({ xAxisIndex: 0 }, itemIndex);
+    } catch {
+      return NaN;
     }
-
-    const card = document.createElement("div");
-    card.className = "annotation-card";
-    card.dataset.id = annotation.id;
-    card.style.left = `${annotation.x}px`;
-    card.style.top = `${annotation.y}px`;
-    card.innerHTML = `
-      <p class="annotation-date">${annotation.date}</p>
-      <p class="annotation-body">${annotation.text}</p>
-    `;
-
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", `${anchor.x}`);
-    line.setAttribute("y1", `${anchor.y}`);
-    line.setAttribute("x2", `${annotation.x + 14}`);
-    line.setAttribute("y2", `${annotation.y + 14}`);
-    line.setAttribute("stroke", "#535a63");
-    line.setAttribute("stroke-width", "1.5");
-    annotationSvg.appendChild(line);
-
-    attachOverlayDrag(card, annotation, "annotation");
-    annotationLayer.appendChild(card);
   });
 
-  textboxes.forEach((textbox) => {
-    const card = document.createElement("div");
-    card.className = "textbox-card";
-    card.dataset.id = textbox.id;
-    card.style.left = `${textbox.x}px`;
-    card.style.top = `${textbox.y}px`;
-    card.innerHTML = `
-      <p class="textbox-date">${textbox.date || "文本框"}</p>
-      <p class="textbox-body">${textbox.text}</p>
-    `;
-    attachOverlayDrag(card, textbox, "textbox");
-    annotationLayer.appendChild(card);
-  });
-}
-
-function attachOverlayDrag(node, model, kind) {
-  node.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
-    const rect = node.getBoundingClientRect();
-    const stageRect = chartStage.getBoundingClientRect();
-    draggingOverlay = {
-      kind,
-      model,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-      width: rect.width,
-      height: rect.height,
-      stageRect,
-    };
-  });
-
-  node.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    if (kind === "annotation") {
-      annotations = annotations.filter((item) => item.id !== model.id);
-    } else {
-      textboxes = textboxes.filter((item) => item.id !== model.id);
+  let bestIndex = -1;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  fallbackPixels.forEach((pixel, itemIndex) => {
+    const distance = Math.abs(Number(pixel) - x);
+    if (Number.isFinite(distance) && distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = itemIndex;
     }
-    renderOverlayLayer();
   });
+
+  return bestIndex;
 }
 
-function pointerMoveOverlay(event) {
-  if (!draggingOverlay) {
+function getPrimaryPointFromPixel(clientX, clientY) {
+  const primaryKey = syncPrimaryMetricKey();
+  if (!primaryKey || !state.rows.length) return null;
+  const rect = elements.chartDom.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  const index = getIndexFromChartPixel(x, y);
+  if (index < 0) return null;
+  const row = state.rows[index];
+  const value = row?.metrics?.[primaryKey];
+  if (value == null || Number.isNaN(value)) return null;
+  const anchor = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: state.metricSettings[primaryKey]?.axis === "right" ? 1 : 0 }, [index, value]);
+  return {
+    index,
+    key: primaryKey,
+    label: getMetricMeta(primaryKey)?.label || primaryKey,
+    date: row.date,
+    value,
+    anchorX: anchor[0],
+    anchorY: anchor[1],
+  };
+}
+
+function updateCursorReadout(event) {
+  const point = getPrimaryPointFromPixel(event.clientX, event.clientY);
+  if (!point) {
+    elements.cursorReadout.classList.remove("visible");
     return;
   }
-  const x = event.clientX - draggingOverlay.stageRect.left - draggingOverlay.offsetX;
-  const y = event.clientY - draggingOverlay.stageRect.top - draggingOverlay.offsetY;
-  draggingOverlay.model.x = x;
-  draggingOverlay.model.y = y;
-  clampOverlayPosition({
-    x: draggingOverlay.model.x,
-    y: draggingOverlay.model.y,
-    width: draggingOverlay.width,
-    height: draggingOverlay.height,
+  const stageRect = elements.chartStage.getBoundingClientRect();
+  elements.cursorReadout.classList.add("visible");
+  elements.cursorDate.textContent = point.date;
+  elements.cursorPrice.textContent = `${point.label} ${point.value}`;
+  const left = Math.min(stageRect.width - 150, Math.max(12, event.clientX - stageRect.left + 14));
+  const top = Math.min(state.overlayHeight - 64, Math.max(12, event.clientY - stageRect.top + 14));
+  elements.cursorReadout.style.left = `${left}px`;
+  elements.cursorReadout.style.top = `${top}px`;
+}
+
+function resizeOverlay() {
+  const stageRect = elements.chartStage.getBoundingClientRect();
+  state.overlayHeight = Math.max(100, stageRect.height - 78);
+  const width = Math.round(stageRect.width);
+  const height = Math.round(state.overlayHeight);
+  elements.drawingCanvas.width = width * window.devicePixelRatio;
+  elements.drawingCanvas.height = height * window.devicePixelRatio;
+  elements.drawingCanvas.style.width = `${width}px`;
+  elements.drawingCanvas.style.height = `${height}px`;
+  drawingCtx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+  elements.annotationSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  elements.annotationSvg.setAttribute("width", width);
+  elements.annotationSvg.setAttribute("height", height);
+}
+
+function openEditor(mode, payload) {
+  state.pendingEditor = { mode, payload };
+  elements.modalTitle.textContent = mode === "textbox" ? "添加文本框" : "添加气泡说明";
+  elements.annotationMeta.textContent = mode === "textbox"
+    ? "输入文本框内容"
+    : `${payload.label} | ${payload.date} | ${payload.value}`;
+  elements.annotationText.value = payload.text || "";
+  elements.annotationModal.classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  setTimeout(() => elements.annotationText.focus(), 0);
+}
+
+function closeEditor() {
+  state.pendingEditor = null;
+  elements.annotationModal.classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
+function renderAnnotations() {
+  elements.annotationSvg.innerHTML = "";
+  elements.annotationLayer.innerHTML = "";
+  const connectorMarkup = [];
+  const cards = [];
+
+  state.annotations.forEach((item) => {
+    const index = state.dates.indexOf(item.date);
+    if (index >= 0) {
+      const axisIndex = state.metricSettings[item.key]?.axis === "right" ? 1 : 0;
+      const anchor = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: axisIndex }, [index, item.value]);
+      if (Array.isArray(anchor)) {
+        item.anchorX = anchor[0];
+        item.anchorY = anchor[1];
+      }
+    }
+    connectorMarkup.push(
+      `<line x1="${item.anchorX}" y1="${item.anchorY}" x2="${item.x}" y2="${item.y}" stroke="#535a63" stroke-width="1.2" />`
+    );
+    cards.push(`
+      <div class="annotation-card" data-kind="annotation" data-id="${item.id}" style="left:${item.x}px;top:${item.y}px;">
+        <p class="annotation-date">${escapeHtml(item.date)}</p>
+        <p class="annotation-body">${escapeHtml(item.text).replace(/\n/g, "<br>")}</p>
+      </div>
+    `);
   });
-  draggingOverlay.model.x = Math.max(8, Math.min(x, draggingOverlay.stageRect.width - draggingOverlay.width - 8));
-  draggingOverlay.model.y = Math.max(8, Math.min(y, draggingOverlay.stageRect.height - draggingOverlay.height - 8));
-  renderOverlayLayer();
+
+  state.textboxes.forEach((item) => {
+    cards.push(`
+      <div class="textbox-card" data-kind="textbox" data-id="${item.id}" style="left:${item.x}px;top:${item.y}px;">
+        <p class="textbox-body">${escapeHtml(item.text).replace(/\n/g, "<br>")}</p>
+      </div>
+    `);
+  });
+
+  elements.annotationSvg.innerHTML = connectorMarkup.join("");
+  elements.annotationLayer.innerHTML = cards.join("");
 }
 
-function buildAnnotation(date, price, text) {
-  return {
-    id: nextOverlayId(),
-    date,
-    price,
-    text,
-    x: 120,
-    y: 120,
-  };
-}
-
-function buildTextbox(text, x, y) {
-  return {
-    id: nextOverlayId(),
-    date: "",
-    text,
-    x,
-    y,
-  };
-}
-
-function openAnnotationModal(point, kind = "annotation") {
-  pendingAnnotation = { ...point, kind };
-  modalTitle.textContent = kind === "textbox" ? "插入文本框" : "添加气泡说明";
-  annotationMeta.textContent = kind === "textbox" ? "将在当前图层插入一个自由文本框" : `${point.date} · 价格 ${point.price}`;
-  annotationText.value = "";
-  annotationModal.classList.remove("hidden");
-  annotationText.focus();
-}
-
-function closeAnnotationModal() {
-  annotationModal.classList.add("hidden");
-  pendingAnnotation = null;
-  annotationText.value = "";
-}
-
-function drawSingleDrawing(drawing) {
-  drawingCtx.save();
-  drawingCtx.lineWidth = drawing.type === "pen" ? 2.2 : 2;
-  drawingCtx.lineCap = "round";
-  drawingCtx.lineJoin = "round";
-  drawingCtx.strokeStyle = drawing.color;
-  drawingCtx.setLineDash(drawing.type === "dashed" ? [8, 6] : []);
-
-  if (drawing.type === "pen") {
-    if (!drawing.points.length) {
+function renderDrawings() {
+  drawingCtx.clearRect(0, 0, elements.drawingCanvas.width, elements.drawingCanvas.height);
+  state.drawings.forEach((shape) => {
+    drawingCtx.save();
+    drawingCtx.strokeStyle = shape.color;
+    drawingCtx.lineWidth = shape.selected ? 3 : 2;
+    if (shape.mode === "dashed") {
+      drawingCtx.setLineDash([8, 6]);
+    }
+    drawingCtx.beginPath();
+    const [first, ...rest] = shape.points;
+    if (!first) {
       drawingCtx.restore();
       return;
     }
-    drawingCtx.beginPath();
-    drawingCtx.moveTo(drawing.points[0].x, drawing.points[0].y);
-    for (let i = 1; i < drawing.points.length; i += 1) {
-      drawingCtx.lineTo(drawing.points[i].x, drawing.points[i].y);
-    }
+    drawingCtx.moveTo(first.x, first.y);
+    rest.forEach((point) => drawingCtx.lineTo(point.x, point.y));
     drawingCtx.stroke();
+    drawingCtx.restore();
+  });
+}
+
+function createId(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function saveEditor() {
+  if (!state.pendingEditor) return;
+  const text = elements.annotationText.value.trim();
+  if (!text) {
+    closeEditor();
+    return;
+  }
+  const { mode, payload } = state.pendingEditor;
+  if (mode === "textbox") {
+    state.textboxes.push({ id: createId("text"), x: payload.x, y: payload.y, text });
+  } else if (payload.id) {
+    const target = state.annotations.find((item) => item.id === payload.id);
+    if (target) target.text = text;
   } else {
-    drawingCtx.beginPath();
-    drawingCtx.moveTo(drawing.start.x, drawing.start.y);
-    drawingCtx.lineTo(drawing.end.x, drawing.end.y);
-    drawingCtx.stroke();
+    state.annotations.push({
+      id: createId("anno"),
+      x: payload.anchorX + 18,
+      y: Math.max(16, payload.anchorY - 24),
+      anchorX: payload.anchorX,
+      anchorY: payload.anchorY,
+      date: payload.date,
+      index: payload.index,
+      value: payload.value,
+      key: payload.key,
+      label: payload.label,
+      text,
+    });
   }
-
-  drawingCtx.restore();
-}
-
-function redrawDrawings() {
-  drawingCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
-  drawings.forEach(drawSingleDrawing);
-  if (activeDrawing) {
-    drawSingleDrawing(activeDrawing);
-  }
-}
-
-function distanceToSegment(point, start, end) {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  if (dx === 0 && dy === 0) {
-    return Math.hypot(point.x - start.x, point.y - start.y);
-  }
-  const t = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy)));
-  const projX = start.x + t * dx;
-  const projY = start.y + t * dy;
-  return Math.hypot(point.x - projX, point.y - projY);
-}
-
-function hitTestDrawing(point) {
-  for (let i = drawings.length - 1; i >= 0; i -= 1) {
-    const drawing = drawings[i];
-    if (drawing.type === "pen") {
-      for (let j = 1; j < drawing.points.length; j += 1) {
-        if (distanceToSegment(point, drawing.points[j - 1], drawing.points[j]) < 8) {
-          return i;
-        }
-      }
-    } else if (distanceToSegment(point, drawing.start, drawing.end) < 8) {
-      return i;
-    }
-  }
-  return -1;
+  closeEditor();
+  renderAnnotations();
 }
 
 function setDrawingMode(mode) {
-  drawingMode = mode;
-  toolButtons.forEach((button) => {
+  state.drawingMode = mode;
+  elements.toolButtons.forEach((button) => {
     button.classList.toggle("active", button.dataset.tool === mode);
   });
-  drawingCanvas.style.pointerEvents = mode === "none" ? "none" : "auto";
+  const primary = syncPrimaryMetricKey();
+  if (mode === "bubble") {
+    setStatus(primary ? `气泡模式 | 主指标：${getMetricMeta(primary)?.label || primary}` : "气泡模式 | 请先选择主指标");
+  } else {
+    const labelMap = {
+      none: "选择模式",
+      textbox: "文本框模式",
+      line: "实线模式",
+      dashed: "虚线模式",
+      pen: "画笔模式",
+      eraser: "橡皮模式",
+    };
+    setStatus(labelMap[mode] || "就绪");
+  }
 }
 
-function getCanvasPoint(event) {
-  const rect = drawingCanvas.getBoundingClientRect();
-  return {
-    x: event.clientX - rect.left,
-    y: event.clientY - rect.top,
-  };
+function parseFormulaLabel(metaA, metaB, expression) {
+  return expression.replace(/\bA\b/g, metaA.label).replace(/\bB\b/g, metaB.label);
+}
+
+function tokenizeFormula(expression) {
+  const tokens = [];
+  let index = 0;
+
+  while (index < expression.length) {
+    const char = expression[index];
+    if (/\s/.test(char)) {
+      index += 1;
+      continue;
+    }
+    if (/[AaBb]/.test(char)) {
+      tokens.push(char.toUpperCase());
+      index += 1;
+      continue;
+    }
+    if (/[+\-*/^()]/.test(char)) {
+      tokens.push(char);
+      index += 1;
+      continue;
+    }
+    if (/\d|\./.test(char)) {
+      let end = index + 1;
+      while (end < expression.length && /[\d.]/.test(expression[end])) {
+        end += 1;
+      }
+      const raw = expression.slice(index, end);
+      if (!/^\d*\.?\d+$/.test(raw)) {
+        throw new Error(`无法识别的数字: ${raw}`);
+      }
+      tokens.push(raw);
+      index = end;
+      continue;
+    }
+    throw new Error(`公式中包含不支持的字符: ${char}`);
+  }
+
+  return tokens;
+}
+
+function toFormulaRpn(tokens) {
+  const output = [];
+  const operators = [];
+  const precedence = { "+": 1, "-": 1, "*": 2, "/": 2, "^": 3, "u-": 4 };
+  const rightAssociative = new Set(["^", "u-"]);
+  let previousType = "start";
+
+  tokens.forEach((token) => {
+    if (token === "A" || token === "B" || /^\d*\.?\d+$/.test(token)) {
+      output.push(token);
+      previousType = "value";
+      return;
+    }
+
+    if (token === "(") {
+      operators.push(token);
+      previousType = "open";
+      return;
+    }
+
+    if (token === ")") {
+      while (operators.length && operators[operators.length - 1] !== "(") {
+        output.push(operators.pop());
+      }
+      if (operators.pop() !== "(") {
+        throw new Error("括号不匹配");
+      }
+      previousType = "value";
+      return;
+    }
+
+    let operator = token;
+    if (operator === "-" && (previousType === "start" || previousType === "open" || previousType === "operator")) {
+      operator = "u-";
+    }
+
+    while (operators.length) {
+      const top = operators[operators.length - 1];
+      if (top === "(") break;
+      const shouldPop = rightAssociative.has(operator)
+        ? precedence[top] > precedence[operator]
+        : precedence[top] >= precedence[operator];
+      if (!shouldPop) break;
+      output.push(operators.pop());
+    }
+    operators.push(operator);
+    previousType = "operator";
+  });
+
+  while (operators.length) {
+    const operator = operators.pop();
+    if (operator === "(") {
+      throw new Error("括号不匹配");
+    }
+    output.push(operator);
+  }
+
+  return output;
+}
+
+function evaluateFormulaRpn(rpnTokens, aValue, bValue) {
+  const stack = [];
+
+  rpnTokens.forEach((token) => {
+    if (token === "A") {
+      stack.push(aValue);
+      return;
+    }
+    if (token === "B") {
+      stack.push(bValue);
+      return;
+    }
+    if (/^\d*\.?\d+$/.test(token)) {
+      stack.push(Number(token));
+      return;
+    }
+    if (token === "u-") {
+      const value = stack.pop();
+      if (value == null) {
+        throw new Error("公式格式不正确");
+      }
+      stack.push(-value);
+      return;
+    }
+
+    const right = stack.pop();
+    const left = stack.pop();
+    if (left == null || right == null) {
+      throw new Error("公式格式不正确");
+    }
+    switch (token) {
+      case "+":
+        stack.push(left + right);
+        break;
+      case "-":
+        stack.push(left - right);
+        break;
+      case "*":
+        stack.push(left * right);
+        break;
+      case "/":
+        stack.push(right === 0 ? NaN : left / right);
+        break;
+      case "^":
+        stack.push(left ** right);
+        break;
+      default:
+        throw new Error(`不支持的运算符: ${token}`);
+    }
+  });
+
+  if (stack.length !== 1) {
+    throw new Error("公式格式不正确");
+  }
+  return stack[0];
+}
+
+function createDerivedMetric() {
+  const keyA = elements.formulaMetricA.value;
+  const keyB = elements.formulaMetricB.value;
+  const expression = elements.formulaExpression.value.trim();
+  if (!keyA || !keyB || !expression) {
+    setStatus("请先选择指标 A、指标 B，并填写公式");
+    return;
+  }
+  const metaA = getMetricMeta(keyA);
+  const metaB = getMetricMeta(keyB);
+  if (!metaA || !metaB) return;
+  const label = elements.formulaName.value.trim() || parseFormulaLabel(metaA, metaB, expression);
+  const newKey = createId("metric");
+  let rpnTokens;
+  try {
+    rpnTokens = toFormulaRpn(tokenizeFormula(expression));
+  } catch (error) {
+    setStatus(error.message || "公式解析失败");
+    return;
+  }
+
+  state.rows.forEach((row) => {
+    const a = row.metrics[keyA];
+    const b = row.metrics[keyB];
+    let value = null;
+    if (a != null && b != null) {
+      try {
+        const result = evaluateFormulaRpn(rpnTokens, a, b);
+        value = Number.isFinite(result) ? Number(result.toFixed(6)) : null;
+      } catch {
+        value = null;
+      }
+    }
+    row.metrics[newKey] = value;
+  });
+
+  state.metricsMeta.push({
+    key: newKey,
+    label,
+    derived: true,
+    defaultAxis: "left",
+    defaultType: "line",
+  });
+  state.metricSettings[newKey] = { visible: true, axis: "left", type: "line" };
+  rebuildMetricSelectors();
+  buildMetricPanel();
+  renderChart();
+  setStatus(`已生成派生指标：${label}`);
+}
+
+function hitTestDrawing(point) {
+  const threshold = 8;
+  for (let i = state.drawings.length - 1; i >= 0; i -= 1) {
+    const shape = state.drawings[i];
+    for (let j = 1; j < shape.points.length; j += 1) {
+      const a = shape.points[j - 1];
+      const b = shape.points[j];
+      const lengthSquared = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+      if (!lengthSquared) continue;
+      const t = Math.max(0, Math.min(1, ((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / lengthSquared));
+      const px = a.x + t * (b.x - a.x);
+      const py = a.y + t * (b.y - a.y);
+      const distance = Math.hypot(point.x - px, point.y - py);
+      if (distance <= threshold) return shape;
+    }
+  }
+  return null;
+}
+
+function getStagePointFromClient(clientX, clientY) {
+  const rect = elements.chartStage.getBoundingClientRect();
+  return { x: clientX - rect.left, y: clientY - rect.top };
+}
+
+function getStagePoint(event) {
+  if (event && Number.isFinite(event.x) && Number.isFinite(event.y) && !("clientX" in event)) {
+    return { x: event.x, y: event.y };
+  }
+  return getStagePointFromClient(event.clientX, event.clientY);
 }
 
 function beginDrawing(event) {
-  if (!historyData.length || drawingMode === "none") {
-    return;
-  }
-  const point = getCanvasPoint(event);
-
-  if (drawingMode === "eraser") {
-    const hitIndex = hitTestDrawing(point);
-    if (hitIndex >= 0) {
-      drawings.splice(hitIndex, 1);
-      redrawDrawings();
+  if (!["line", "dashed", "pen", "none", "eraser"].includes(state.drawingMode)) return;
+  const point = getStagePoint(event);
+  if (point.y > state.overlayHeight) return;
+  if (state.drawingMode === "eraser") {
+    const target = hitTestDrawing(point);
+    if (target) {
+      state.drawings = state.drawings.filter((item) => item !== target);
+      renderDrawings();
     }
     return;
   }
-
-  if (drawingMode === "textbox") {
-    openAnnotationModal({ x: point.x, y: point.y, date: "", price: "" }, "textbox");
+  if (state.drawingMode === "none") {
+    const target = hitTestDrawing(point);
+    state.drawings.forEach((item) => { item.selected = item === target; });
+    if (target) {
+      state.activeDrag = { kind: "drawing", id: target.id, point };
+    }
+    renderDrawings();
     return;
   }
-
-  if (drawingMode === "pen") {
-    activeDrawing = {
-      type: "pen",
-      color: drawingColor.value,
-      points: [point],
-    };
-  } else {
-    activeDrawing = {
-      type: drawingMode,
-      color: drawingColor.value,
-      start: point,
-      end: point,
-    };
-  }
-  redrawDrawings();
+  state.draftDrawing = {
+    id: createId("draw"),
+    mode: state.drawingMode,
+    color: elements.drawingColor.value,
+    points: [point],
+  };
 }
 
 function moveDrawing(event) {
-  if (!activeDrawing) {
+  const point = getStagePoint(event);
+  if (state.draftDrawing) {
+    if (state.draftDrawing.mode === "pen") {
+      state.draftDrawing.points.push(point);
+    } else {
+      state.draftDrawing.points = [state.draftDrawing.points[0], point];
+    }
+    renderDrawings();
+    drawingCtx.save();
+    drawingCtx.strokeStyle = state.draftDrawing.color;
+    drawingCtx.lineWidth = 2;
+    if (state.draftDrawing.mode === "dashed") drawingCtx.setLineDash([8, 6]);
+    drawingCtx.beginPath();
+    const [first, ...rest] = state.draftDrawing.points;
+    drawingCtx.moveTo(first.x, first.y);
+    rest.forEach((item) => drawingCtx.lineTo(item.x, item.y));
+    drawingCtx.stroke();
+    drawingCtx.restore();
     return;
   }
-  const point = getCanvasPoint(event);
-  if (activeDrawing.type === "pen") {
-    activeDrawing.points.push(point);
-  } else {
-    activeDrawing.end = point;
+  if (state.activeDrag?.kind === "drawing") {
+    const target = state.drawings.find((item) => item.id === state.activeDrag.id);
+    if (!target) return;
+    const dx = point.x - state.activeDrag.point.x;
+    const dy = point.y - state.activeDrag.point.y;
+    target.points = target.points.map((item) => ({ x: item.x + dx, y: item.y + dy }));
+    state.activeDrag.point = point;
+    renderDrawings();
   }
-  redrawDrawings();
 }
 
 function endDrawing() {
-  if (!activeDrawing) {
-    return;
-  }
-  if (activeDrawing.type === "pen" && activeDrawing.points.length < 2) {
-    activeDrawing = null;
-    redrawDrawings();
-    return;
-  }
-  if (activeDrawing.type !== "pen") {
-    const dx = activeDrawing.end.x - activeDrawing.start.x;
-    const dy = activeDrawing.end.y - activeDrawing.start.y;
-    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) {
-      activeDrawing = null;
-      redrawDrawings();
-      return;
+  if (state.draftDrawing) {
+    if (state.draftDrawing.points.length > 1) {
+      state.drawings.push(state.draftDrawing);
     }
+    state.draftDrawing = null;
+    renderDrawings();
   }
-  drawings.push(activeDrawing);
-  activeDrawing = null;
-  redrawDrawings();
+  state.activeDrag = null;
 }
 
 async function uploadExcel() {
-  const file = excelInput.files[0];
+  const file = elements.excelInput.files?.[0];
   if (!file) {
-    setStatus("请先选择 Excel 文件", true);
+    setStatus("请先选择 Excel 文件");
     return;
   }
-
-  setStatus("正在导入 Excel");
-  annotations = [];
-  textboxes = [];
-  drawings = [];
-  activeDrawing = null;
-  pendingAnnotation = null;
-
+  setStatus("正在导入数据");
+  const formData = new FormData();
+  formData.append("file", file);
   try {
-    const formData = new FormData();
-    formData.append("file", file);
-
-    const response = await fetch("/api/upload", {
-      method: "POST",
-      body: formData,
-    });
+    const response = await fetch("/api/upload", { method: "POST", body: formData });
     const payload = await response.json();
     if (!response.ok) {
-      throw new Error(payload.detail || "Excel 导入失败");
+      throw new Error(payload.detail || "导入失败");
     }
-
-    historyData = payload.items || [];
-    hasCandlestick = Boolean(payload.meta.hasCandlestick);
-    symbolTitle.textContent = payload.meta.filename;
-    startDate.textContent = payload.meta.startDate || "-";
-    endDate.textContent = payload.meta.endDate || "-";
-    pointCount.textContent = `${payload.meta.points}`;
-    providerName.textContent = hasCandlestick ? "支持" : "仅折线";
-    resolverName.textContent = Object.values(payload.meta.columns).filter(Boolean).join(" / ");
-
-    if (!hasCandlestick && chartType.value === "candlestick") {
-      chartType.value = "line";
-    }
-
+    state.rows = payload.items || [];
+    state.dates = state.rows.map((item) => item.date);
+    state.uploadMeta = payload.meta || null;
+    state.chartMode = "multi";
+    state.metricsMeta = (payload.meta.metrics || []).map((item) => ({
+      key: item.key,
+      label: item.label,
+      derived: false,
+      defaultAxis: item.defaultAxis || "left",
+      defaultType: item.defaultType || "line",
+    }));
+    state.metricSettings = {};
+    state.metricsMeta.forEach((meta, index) => {
+      state.metricSettings[meta.key] = {
+        visible: index < Math.min(4, state.metricsMeta.length),
+        axis: meta.defaultAxis,
+        type: meta.defaultType,
+      };
+    });
+    state.annotations = [];
+    state.textboxes = [];
+    state.drawings = [];
+    rebuildMetricSelectors();
+    updateChartModeControl();
+    buildMetricPanel();
+    elements.symbolTitle.textContent = payload.meta.filename;
+    updateSummary(payload.meta);
     renderChart();
-    setStatus(`已导入 ${payload.meta.filename}`);
+    setDrawingMode("none");
+    setStatus(state.uploadMeta?.hasCandlestick ? "数据已导入 | 默认显示多指标视图，可切换到 K 线" : "数据已导入");
   } catch (error) {
-    historyData = [];
-    renderChart();
-    setStatus(error.message || "Excel 导入失败", true);
+    setStatus(error.message || "导入失败");
   }
+}
+
+function bindMetricPanelEvents() {
+  elements.metricConfigPanel.addEventListener("change", (event) => {
+    const target = event.target;
+    const row = target.closest(".metric-config-row");
+    if (!row) return;
+    applyMetricSelectionChanges({
+      statusText: "图表已根据 Step 2 配置刷新",
+    });
+  });
+}
+
+function getChartPoint(event) {
+  return getPrimaryPointFromPixel(event.clientX, event.clientY);
+}
+
+function handleChartInteraction(payload) {
+  if (elements.annotationModal && !elements.annotationModal.classList.contains("hidden")) return;
+
+  const target = payload?.target;
+  if (target?.closest?.(".annotation-card, .textbox-card")) return;
+
+  if (state.drawingMode === "bubble") {
+    const point = getPrimaryPointFromPixel(payload.clientX, payload.clientY);
+    if (!point) {
+      setStatus("请在主绘图区内点击，并确保主指标当前位置有数据");
+      return;
+    }
+    openEditor("bubble", point);
+    return;
+  }
+  if (state.drawingMode === "textbox") {
+    const stageRect = elements.chartStage.getBoundingClientRect();
+    const stagePoint = {
+      x: payload.clientX - stageRect.left,
+      y: payload.clientY - stageRect.top,
+    };
+    if (stagePoint.y > state.overlayHeight) return;
+    openEditor("textbox", { x: stagePoint.x, y: stagePoint.y, text: "" });
+  }
+}
+
+function bindAnnotationLayerEvents() {
+  elements.annotationLayer.addEventListener("pointerdown", (event) => {
+    const card = event.target.closest(".annotation-card, .textbox-card");
+    if (!card) return;
+    event.preventDefault();
+    const stagePoint = getStagePoint(event);
+    state.activeDrag = {
+      kind: card.dataset.kind,
+      id: card.dataset.id,
+      point: stagePoint,
+    };
+  });
+
+  elements.annotationLayer.addEventListener("dblclick", (event) => {
+    const card = event.target.closest(".annotation-card");
+    if (!card) return;
+    const target = state.annotations.find((item) => item.id === card.dataset.id);
+    if (!target) return;
+    openEditor("bubble", { ...target, id: target.id, text: target.text });
+  });
+
+  elements.annotationLayer.addEventListener("contextmenu", (event) => {
+    const card = event.target.closest(".annotation-card, .textbox-card");
+    if (!card) return;
+    event.preventDefault();
+    if (card.dataset.kind === "annotation") {
+      state.annotations = state.annotations.filter((item) => item.id !== card.dataset.id);
+    } else {
+      state.textboxes = state.textboxes.filter((item) => item.id !== card.dataset.id);
+    }
+    renderAnnotations();
+  });
+}
+
+function moveActiveCard(event) {
+  if (!state.activeDrag || !["annotation", "textbox"].includes(state.activeDrag.kind)) return;
+  const point = getStagePoint(event);
+  const dx = point.x - state.activeDrag.point.x;
+  const dy = point.y - state.activeDrag.point.y;
+  const collection = state.activeDrag.kind === "annotation" ? state.annotations : state.textboxes;
+  const target = collection.find((item) => item.id === state.activeDrag.id);
+  if (!target) return;
+  target.x += dx;
+  target.y += dy;
+  state.activeDrag.point = point;
+  renderAnnotations();
+}
+
+function selectAllMetrics(visible) {
+  Object.values(state.metricSettings).forEach((config) => {
+    config.visible = visible;
+  });
+  buildMetricPanel();
+  applyMetricSelectionChanges({
+    statusText: visible ? "已全选指标并刷新图表" : "已清空指标并刷新图表",
+  });
+}
+
+function serializeSvg() {
+  const serializer = new XMLSerializer();
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serializer.serializeToString(elements.annotationSvg))}`;
 }
 
 async function downloadImage() {
-  if (!historyData.length) {
-    setStatus("请先导入并绘图", true);
-    return;
-  }
+  const stageRect = elements.chartStage.getBoundingClientRect();
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(stageRect.width * window.devicePixelRatio);
+  canvas.height = Math.round(stageRect.height * window.devicePixelRatio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+  ctx.fillStyle = "#fffdfa";
+  ctx.fillRect(0, 0, stageRect.width, stageRect.height);
 
-  const chartDataUrl = chart.getDataURL({
-    type: "png",
-    pixelRatio: 2,
-    backgroundColor: "#fffdfa",
-  });
+  const chartUrl = chart.getDataURL({ pixelRatio: window.devicePixelRatio, excludeComponents: ["dataZoom"] });
   const chartImage = new Image();
-  chartImage.src = chartDataUrl;
+  chartImage.src = chartUrl;
   await chartImage.decode();
+  ctx.drawImage(chartImage, 0, 0, stageRect.width, stageRect.height);
+  ctx.drawImage(elements.drawingCanvas, 0, 0, stageRect.width, state.overlayHeight);
 
-  const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = chartImage.width;
-  exportCanvas.height = chartImage.height;
-  const exportCtx = exportCanvas.getContext("2d");
-  exportCtx.drawImage(chartImage, 0, 0);
+  const svgImage = new Image();
+  svgImage.src = serializeSvg();
+  await svgImage.decode();
+  ctx.drawImage(svgImage, 0, 0, stageRect.width, state.overlayHeight);
 
-  const ratioX = exportCanvas.width / drawingCanvas.clientWidth;
-  const ratioY = exportCanvas.height / drawingCanvas.clientHeight;
-
-  exportCtx.save();
-  exportCtx.scale(ratioX, ratioY);
-  exportCtx.drawImage(drawingCanvas, 0, 0, drawingCanvas.clientWidth, drawingCanvas.clientHeight);
-
-  exportCtx.strokeStyle = "#535a63";
-  exportCtx.lineWidth = 1.5;
-  annotations.forEach((annotation) => {
-    const anchor = getAnchorPixel(annotation);
-    if (!anchor) {
-      return;
+  Array.from(elements.annotationLayer.children).forEach((node) => {
+    const x = parseFloat(node.style.left || "0");
+    const y = parseFloat(node.style.top || "0");
+    const width = node.offsetWidth;
+    const height = node.offsetHeight;
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#535a63";
+    ctx.lineWidth = 1;
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeRect(x, y, width, height);
+    if (node.classList.contains("annotation-card")) {
+      const date = node.querySelector(".annotation-date")?.textContent || "";
+      const body = node.querySelector(".annotation-body")?.textContent || "";
+      ctx.fillStyle = "#9a3d3d";
+      ctx.font = '12px "Source Serif 4", "Noto Sans SC", serif';
+      ctx.fillText(date, x + 10, y + 18);
+      ctx.fillStyle = "#20466f";
+      ctx.font = '13px "IBM Plex Sans", "Noto Sans SC", sans-serif';
+      body.split("\n").forEach((line, index) => ctx.fillText(line, x + 10, y + 38 + index * 18));
+    } else {
+      const body = node.querySelector(".textbox-body")?.textContent || "";
+      ctx.fillStyle = "#20466f";
+      ctx.font = '13px "IBM Plex Sans", "Noto Sans SC", sans-serif';
+      body.split("\n").forEach((line, index) => ctx.fillText(line, x + 10, y + 20 + index * 18));
     }
-    exportCtx.beginPath();
-    exportCtx.moveTo(anchor.x, anchor.y);
-    exportCtx.lineTo(annotation.x + 14, annotation.y + 14);
-    exportCtx.stroke();
-
-    drawExportCard(exportCtx, annotation.x, annotation.y, annotation.date, annotation.text);
   });
-
-  textboxes.forEach((textbox) => {
-    drawExportCard(exportCtx, textbox.x, textbox.y, textbox.date || "文本框", textbox.text);
-  });
-  exportCtx.restore();
 
   const link = document.createElement("a");
-  link.href = exportCanvas.toDataURL("image/png");
-  link.download = `${symbolTitle.textContent || "price-chart"}.png`;
+  link.href = canvas.toDataURL("image/png");
+  link.download = "review-chart.png";
   link.click();
 }
 
-function drawExportCard(ctx, x, y, dateText, bodyText) {
-  const width = 220;
-  const padding = 14;
-  const lineHeight = 18;
-  const bodyLines = String(bodyText).split("\n");
-  const height = 28 + bodyLines.length * lineHeight + padding;
-
-  ctx.save();
-  ctx.fillStyle = "rgba(251,243,226,0.98)";
-  ctx.strokeStyle = "rgba(183,139,67,0.34)";
-  ctx.lineWidth = 1;
-  roundRect(ctx, x, y, width, height, 14);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = "#9a3d3d";
-  ctx.font = '12px "Source Serif 4"';
-  ctx.fillText(dateText, x + padding, y + 18);
-
-  ctx.fillStyle = "#20466f";
-  ctx.font = '13px "IBM Plex Sans"';
-  bodyLines.forEach((line, index) => {
-    ctx.fillText(line, x + padding, y + 40 + index * lineHeight);
-  });
-  ctx.restore();
-}
-
-function roundRect(ctx, x, y, width, height, radius) {
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + width, y, x + width, y + height, radius);
-  ctx.arcTo(x + width, y + height, x, y + height, radius);
-  ctx.arcTo(x, y + height, x, y, radius);
-  ctx.arcTo(x, y, x + width, y, radius);
-  ctx.closePath();
-}
-
-uploadButton.addEventListener("click", uploadExcel);
-downloadButton.addEventListener("click", downloadImage);
-chartType.addEventListener("change", renderChart);
-cancelAnnotation.addEventListener("click", closeAnnotationModal);
-clearDrawingsButton.addEventListener("click", () => {
-  drawings = [];
-  activeDrawing = null;
-  redrawDrawings();
+elements.uploadButton.addEventListener("click", uploadExcel);
+elements.downloadButton.addEventListener("click", downloadImage);
+elements.createDerivedMetricButton.addEventListener("click", createDerivedMetric);
+elements.primaryMetricSelect.addEventListener("change", () => {
+  syncPrimaryMetricKey();
+  renderChart();
+  setDrawingMode(state.drawingMode);
 });
-
-toolButtons.forEach((button) => {
+elements.chartModeSelect.addEventListener("change", () => {
+  state.chartMode = elements.chartModeSelect.value;
+  renderChart();
+  setDrawingMode(state.drawingMode);
+});
+elements.selectAllMetricsButton.addEventListener("click", () => selectAllMetrics(true));
+elements.clearMetricSelectionButton.addEventListener("click", () => selectAllMetrics(false));
+elements.refreshChartButton.addEventListener("click", () => {
+  applyMetricSelectionChanges({
+    statusText: "图表已手动刷新",
+  });
+});
+elements.cancelAnnotation.addEventListener("click", closeEditor);
+elements.saveAnnotation.addEventListener("click", saveEditor);
+elements.clearDrawingsButton.addEventListener("click", () => {
+  state.drawings = [];
+  renderDrawings();
+});
+elements.toolButtons.forEach((button) => {
   button.addEventListener("click", () => setDrawingMode(button.dataset.tool));
 });
 
-function closeAnnotationModal() {
-  annotationModal.classList.add("hidden");
-  pendingAnnotation = null;
-  annotationText.value = "";
-}
+bindMetricPanelEvents();
+bindAnnotationLayerEvents();
 
-saveAnnotation.addEventListener("click", () => {
-  if (!pendingAnnotation) {
-    return;
-  }
-  const text = annotationText.value.trim();
-  if (!text) {
-    annotationText.focus();
-    return;
-  }
-
-  if (pendingAnnotation.kind === "textbox") {
-    textboxes.push(buildTextbox(text, pendingAnnotation.x, pendingAnnotation.y));
-  } else {
-    const annotation = buildAnnotation(pendingAnnotation.date, pendingAnnotation.price, text);
-    annotation.x = pendingAnnotation.x;
-    annotation.y = pendingAnnotation.y;
-    annotations.push(annotation);
-  }
-
-  closeAnnotationModal();
-  renderOverlayLayer();
-});
-
-annotationModal.addEventListener("click", (event) => {
-  if (event.target === annotationModal) {
-    closeAnnotationModal();
-  }
-});
-
-function buildAnnotation(date, price, text) {
-  return {
-    id: nextOverlayId(),
-    date,
-    price,
-    text,
-    x: 120,
-    y: 120,
-  };
-}
-
-function buildTextbox(text, x, y) {
-  return {
-    id: nextOverlayId(),
-    date: "",
-    text,
-    x,
-    y,
-  };
-}
-
-chart.getZr().on("dblclick", (event) => {
-  if (!historyData.length || drawingMode !== "none") {
-    return;
-  }
-  const pointInGrid = chart.convertFromPixel({ seriesIndex: 0 }, [event.offsetX, event.offsetY]);
-  if (!pointInGrid || pointInGrid[0] == null) {
-    return;
-  }
-
-  const rawIndex = Math.round(pointInGrid[0]);
-  if (rawIndex < 0 || rawIndex >= historyData.length) {
-    return;
-  }
-
-  const point = historyData[rawIndex];
-  const price = point.close ?? point.open ?? point.high ?? point.low;
-  if (price == null) {
-    return;
-  }
-
-  pendingAnnotation = {
-    kind: "annotation",
-    date: point.date,
-    price,
-    x: Math.min(event.offsetX + 18, chartStage.clientWidth - 220),
-    y: Math.min(event.offsetY + 18, chartStage.clientHeight - 120),
-  };
-  modalTitle.textContent = "添加气泡说明";
-  annotationMeta.textContent = `${point.date} · 价格 ${price}`;
-  annotationText.value = "";
-  annotationModal.classList.remove("hidden");
-  annotationText.focus();
-});
-
-drawingCanvas.addEventListener("pointerdown", beginDrawing);
-drawingCanvas.addEventListener("pointermove", moveDrawing);
-drawingCanvas.addEventListener("pointerup", endDrawing);
-drawingCanvas.addEventListener("pointerleave", endDrawing);
-
-window.addEventListener("pointermove", pointerMoveOverlay);
-window.addEventListener("pointerup", () => {
-  draggingOverlay = null;
-});
-
+elements.chartStage.addEventListener("click", (event) => {
+  handleChartInteraction({
+    clientX: event.clientX,
+    clientY: event.clientY,
+    target: event.target,
+  });
+}, true);
+elements.chartStage.addEventListener("mousemove", updateCursorReadout, true);
+elements.chartStage.addEventListener("mouseleave", () => elements.cursorReadout.classList.remove("visible"), true);
+window.addEventListener("pointermove", moveActiveCard);
+window.addEventListener("pointerup", endDrawing);
 window.addEventListener("resize", () => {
   chart.resize();
-  resizeDrawingCanvas();
+  resizeOverlay();
+  renderDrawings();
+  renderAnnotations();
 });
 
+chart.on("dataZoom", () => {
+  renderAnnotations();
+});
+
+chart.getZr().on("click", (event) => {
+  const stageRect = elements.chartStage.getBoundingClientRect();
+  handleChartInteraction({
+    clientX: stageRect.left + event.offsetX,
+    clientY: stageRect.top + event.offsetY,
+    target: event.target?.dom || elements.chartDom,
+  });
+});
+
+chart.getZr().on("mousedown", (event) => {
+  beginDrawing({ x: event.offsetX, y: event.offsetY });
+});
+
+chart.getZr().on("mousemove", (event) => {
+  if (state.draftDrawing || state.activeDrag?.kind === "drawing") {
+    moveDrawing({ x: event.offsetX, y: event.offsetY });
+  }
+});
+
+chart.getZr().on("mouseup", endDrawing);
+
 setDrawingMode("none");
-resizeDrawingCanvas();
+resizeOverlay();
+updateChartModeControl();
+chart.setOption({
+  animation: false,
+  grid: { left: 72, right: 72, top: 36, bottom: 92 },
+  xAxis: { type: "category", data: [] },
+  yAxis: [{ type: "value" }, { type: "value" }],
+  dataZoom: [{ type: "inside" }, { type: "slider", bottom: 20, height: 32 }],
+  series: [],
+});

@@ -15,8 +15,8 @@
     <header class="topbar">
       <div>
         <p class="eyebrow">Price Review Studio</p>
-        <h1>Excel 导入复盘</h1>
-        <p class="hero-copy">导入你的历史价格 Excel，自动识别日期与 OHLC 列，支持折线、K 线、时间滑块、双击标注、画线和导出图片。</p>
+        <h1>Excel 多指标复盘</h1>
+        <p class="hero-copy">导入 Excel 后，先筛选指标，再指定左右轴和图形类型。气泡、鼠标读数和标注都以当前主指标为准。</p>
       </div>
       <div class="status-card">
         <span>状态</span>
@@ -24,30 +24,20 @@
       </div>
     </header>
 
-    <section class="panel import-panel">
+    <section class="panel">
       <div class="panel-head">
         <div>
-          <p class="section-tag">Import</p>
+          <p class="section-tag">Step 1</p>
           <h2>导入数据</h2>
         </div>
-        <p class="section-desc">支持 `.xlsx` 和 `.xls`。最少需要 `日期` 和 `收盘` 列；如果同时存在开高低收，则可以切换 K 线。</p>
+        <p class="section-desc">系统会自动识别日期列，并将其余可解析数值列全部纳入指标池。</p>
       </div>
-
       <div class="import-grid">
         <div class="field field-file">
           <label for="excelInput">Excel 文件</label>
           <input id="excelInput" type="file" accept=".xlsx,.xls">
         </div>
-
-        <div class="field compact-field">
-          <label for="chartType">图表类型</label>
-          <select id="chartType">
-            <option value="line">折线图</option>
-            <option value="candlestick">K 线图</option>
-          </select>
-        </div>
-
-        <button id="uploadButton" class="primary-button">导入并绘图</button>
+        <button id="uploadButton" class="primary-button">导入数据</button>
         <button id="downloadButton" class="ghost-button">下载图片</button>
       </div>
     </section>
@@ -57,7 +47,6 @@
         <p class="summary-label">当前文件</p>
         <h2 id="symbolTitle">尚未导入</h2>
       </div>
-
       <div class="summary-metrics">
         <div class="metric-tile">
           <span>开始日期</span>
@@ -72,47 +61,109 @@
           <strong id="pointCount">-</strong>
         </div>
         <div class="metric-tile">
-          <span>K 线支持</span>
-          <strong id="providerName">-</strong>
+          <span>可选指标</span>
+          <strong id="metricCount">-</strong>
         </div>
         <div class="metric-tile">
-          <span>识别列</span>
-          <strong id="resolverName">-</strong>
+          <span>当前显示</span>
+          <strong id="selectedMetricCount">-</strong>
         </div>
       </div>
     </section>
 
-    <section class="panel chart-panel">
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <p class="section-tag">Step 2</p>
+          <h2>选择数据</h2>
+        </div>
+        <p class="section-desc">勾选要展示的指标，并为每个指标指定左轴 / 右轴、折线图 / 柱状图。</p>
+      </div>
+
+      <div class="selector-toolbar">
+        <button id="selectAllMetricsButton" class="ghost-button compact-button">全选</button>
+        <button id="clearMetricSelectionButton" class="ghost-button compact-button">清空</button>
+        <button id="refreshChartButton" class="ghost-button compact-button">刷新图表</button>
+      </div>
+
+      <div class="primary-metric-bar">
+        <label class="metric-inline-field primary-metric-field">
+          <span>主指标</span>
+          <select id="primaryMetricSelect"></select>
+        </label>
+        <label class="metric-inline-field view-mode-field">
+          <span>图表视图</span>
+          <select id="chartModeSelect">
+            <option value="multi">多指标</option>
+            <option value="candlestick">K 线</option>
+          </select>
+        </label>
+        <p class="primary-metric-note">气泡定位和鼠标读数都以这条主指标为准。</p>
+      </div>
+
+      <div class="derived-builder">
+        <label class="metric-inline-field">
+          <span>指标 A</span>
+          <select id="formulaMetricA"></select>
+        </label>
+        <label class="metric-inline-field">
+          <span>公式</span>
+          <input id="formulaExpression" type="text" value="A - B" placeholder="例如：A - B / (A + B) / A * 100">
+        </label>
+        <label class="metric-inline-field">
+          <span>指标 B</span>
+          <select id="formulaMetricB"></select>
+        </label>
+        <label class="metric-inline-field derived-name-field">
+          <span>新指标名称</span>
+          <input id="formulaName" type="text" placeholder="默认使用展开后的公式名">
+        </label>
+        <button id="createDerivedMetricButton" class="primary-button compact-button">生成新指标</button>
+      </div>
+
+      <div id="metricConfigPanel" class="metric-config-panel empty-state">
+        导入 Excel 后，这里会列出所有可绘图指标。
+      </div>
+    </section>
+
+    <section class="panel">
       <div class="panel-head chart-head">
         <div>
-          <p class="section-tag">Chart</p>
-          <h2>历史价格走势</h2>
+          <p class="section-tag">Step 3</p>
+          <h2>复盘图表</h2>
         </div>
-        <p class="section-desc">默认模式下双击图上点位可添加气泡；切换到绘图模式后可以画实线、虚线和自由画笔。</p>
+        <p class="section-desc">配置改动会自动重绘。气泡模式下，在绘图区任意点击即可按主指标时间位置新增气泡。</p>
       </div>
 
       <div class="tool-strip">
         <button class="tool-button active" data-tool="none">选择</button>
+        <button class="tool-button" data-tool="bubble">气泡</button>
+        <button class="tool-button" data-tool="textbox">文本框</button>
         <button class="tool-button" data-tool="line">实线</button>
         <button class="tool-button" data-tool="dashed">虚线</button>
         <button class="tool-button" data-tool="pen">画笔</button>
         <button class="tool-button" data-tool="eraser">橡皮</button>
-        <button class="tool-button" data-tool="textbox">文本框</button>
         <label class="color-picker-wrap">
           <span>线条颜色</span>
           <input id="drawingColor" type="color" value="#173a63">
         </label>
-        <button class="tool-button" id="clearDrawingsButton">清空画线</button>
+        <button id="clearDrawingsButton" class="tool-button">清空画线</button>
       </div>
 
       <div class="chart-stage" id="chartStage">
         <div id="chart" class="chart"></div>
+        <div class="cursor-readout" id="cursorReadout">
+          <span>时间</span>
+          <strong id="cursorDate">-</strong>
+          <span>主指标</span>
+          <strong id="cursorPrice">-</strong>
+        </div>
         <canvas id="drawingCanvas" class="drawing-canvas"></canvas>
         <svg id="annotationSvg" class="annotation-svg"></svg>
         <div id="annotationLayer" class="annotation-layer"></div>
       </div>
 
-      <p class="chart-tip">操作说明：滚轮和底部滑块可以调整时间区间；双击图上点位添加文本气泡；右键气泡或文本框可删除；绘图模式下拖拽即可落线或手绘。</p>
+      <p class="chart-tip">滚轮和底部滑块可以调时间区间；气泡模式下点击绘图区会按主指标最近日期插入气泡。</p>
     </section>
   </div>
 
@@ -120,7 +171,7 @@
     <div class="modal-card">
       <h3 id="modalTitle">添加气泡说明</h3>
       <p id="annotationMeta" class="annotation-meta"></p>
-      <textarea id="annotationText" rows="4" placeholder="输入你对这个位置的观察，例如：放量突破、财报拐点、政策催化。"></textarea>
+      <textarea id="annotationText" rows="4" placeholder="输入你的复盘观察"></textarea>
       <div class="modal-actions">
         <button id="cancelAnnotation" class="ghost-button">取消</button>
         <button id="saveAnnotation" class="primary-button">保存</button>
