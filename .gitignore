@@ -4,3 +4,4 @@ __pycache__/
 *.pyd
 .DS_Store
 sample_data.xlsx
+logs/market_requests/

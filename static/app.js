@@ -106,6 +106,7 @@ function syncChartMode() {
   if (state.chartMode === "candlestick" && !hasCandlestickData()) {
     state.chartMode = "multi";
   }
+  if (state.chartMode === "close" && !getOhlcKeys().close) state.chartMode = "multi";
   if (elements.chartModeSelect.value !== state.chartMode) {
     elements.chartModeSelect.value = state.chartMode;
   }
@@ -117,8 +118,9 @@ function updateChartModeControl() {
   const candlestickOption = elements.chartModeSelect.querySelector('option[value="candlestick"]');
   if (candlestickOption) {
     candlestickOption.disabled = !candlestickAvailable;
-    candlestickOption.textContent = candlestickAvailable ? "K 线" : "K 线（需开高低收）";
+    candlestickOption.textContent = candlestickAvailable ? "蜡烛图" : "蜡烛图（需开高低收）";
   }
+  elements.chartModeSelect.querySelector('option[value="close"]').disabled = !getOhlcKeys().close;
   elements.chartModeSelect.disabled = !state.rows.length;
   syncChartMode();
 }
@@ -225,11 +227,13 @@ function getSeriesColor(index, type) {
   return palette[index % palette.length];
 }
 
-function renderChart() {
+function renderChart(resetRange = false) {
+  const oldZoom = resetRange ? null : chart.getOption().dataZoom?.[0];
   const activeMode = syncChartMode();
   const ohlcKeys = getOhlcKeys();
   const hiddenInCandlestick = new Set(Object.values(ohlcKeys));
   const visibleMeta = state.metricsMeta.filter((meta) => {
+    if (activeMode === "close") return meta.key === ohlcKeys.close;
     if (!state.metricSettings[meta.key]?.visible) return false;
     if (activeMode === "candlestick" && hiddenInCandlestick.has(meta.key)) return false;
     return true;
@@ -241,8 +245,8 @@ function renderChart() {
       name: meta.label,
       key: meta.key,
       label: meta.label,
-      yAxisIndex: config.axis === "right" ? 1 : 0,
-      type: config.type,
+      yAxisIndex: activeMode === "close" ? 0 : config.axis === "right" ? 1 : 0,
+      type: activeMode === "close" ? "line" : config.type,
       itemStyle: { color: getSeriesColor(index, config.type) },
       lineStyle: { width: isPrimary ? 3.2 : 2 },
       emphasis: { focus: "series" },
@@ -287,7 +291,7 @@ function renderChart() {
       type: "category",
       data: state.dates,
       boundaryGap: true,
-      axisLabel: { color: "#5f6b7a" },
+      axisLabel: { color: "#5f6b7a", showMinLabel: true, showMaxLabel: true },
       axisLine: { lineStyle: { color: "#bfc6d0" } },
     },
     yAxis: [
@@ -305,17 +309,17 @@ function renderChart() {
       },
     ],
     dataZoom: [
-      { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: true },
-      { type: "slider", xAxisIndex: 0, height: 32, bottom: 20, borderColor: "#d9dde3", brushSelect: false },
+      { type: "inside", xAxisIndex: 0, start: oldZoom?.start ?? 0, end: oldZoom?.end ?? 100, zoomOnMouseWheel: true, moveOnMouseMove: true },
+      { type: "slider", xAxisIndex: 0, start: oldZoom?.start ?? 0, end: oldZoom?.end ?? 100, height: 32, bottom: 20, borderColor: "#d9dde3", brushSelect: false },
     ],
     series: state.renderedSeries,
   }, true);
 
   updateSummary({
     filename: elements.symbolTitle.textContent,
-    startDate: state.dates[0] || "-",
-    endDate: state.dates[state.dates.length - 1] || "-",
-    points: state.rows.length || "-",
+    startDate: state.uploadMeta?.requestedStart || state.dates[0] || "-",
+    endDate: state.uploadMeta?.requestedEnd || state.dates[state.dates.length - 1] || "-",
+    points: state.uploadMeta?.points ?? state.rows.length,
     metricCount: state.metricsMeta.length || "-",
   });
   resizeOverlay();
@@ -883,12 +887,14 @@ function endDrawing() {
 }
 
 async function uploadExcel() {
+  if (dataLoadBusy) return;
   const file = elements.excelInput.files?.[0];
   if (!file) {
     setStatus("请先选择 Excel 文件");
     return;
   }
   setStatus("正在导入数据");
+  setDataLoadBusy(true);
   const formData = new FormData();
   formData.append("file", file);
   try {
@@ -897,10 +903,30 @@ async function uploadExcel() {
     if (!response.ok) {
       throw new Error(payload.detail || "导入失败");
     }
-    state.rows = payload.items || [];
+    applyDataset(payload, "multi");
+    selectedStock = null;
+    stockInput.value = "";
+    loadButton.disabled = true;
+    localDataset = payload;
+    setStatus(state.uploadMeta?.hasCandlestick ? "数据已导入，可切换走势线 / 蜡烛图" : "数据已导入");
+  } catch (error) {
+    setStatus(error.message || "导入失败");
+  } finally {
+    setDataLoadBusy(false);
+  }
+}
+
+function applyDataset(payload, mode) {
+    state.rows = [...(payload.items || [])];
+    // Empty endpoint slots preserve the selected calendar bounds without inventing prices.
+    const bounds = [payload.meta.requestedStart, payload.meta.requestedEnd];
+    for (const day of bounds) {
+      if (day && !state.rows.some((row) => row.date === day)) state.rows.push({ date: day, metrics: {} });
+    }
+    state.rows.sort((a, b) => a.date.localeCompare(b.date));
     state.dates = state.rows.map((item) => item.date);
     state.uploadMeta = payload.meta || null;
-    state.chartMode = "multi";
+    state.chartMode = mode;
     state.metricsMeta = (payload.meta.metrics || []).map((item) => ({
       key: item.key,
       label: item.label,
@@ -920,16 +946,20 @@ async function uploadExcel() {
     state.textboxes = [];
     state.drawings = [];
     rebuildMetricSelectors();
+    if (mode === "close" && payload.meta.ohlc?.close) {
+      elements.primaryMetricSelect.value = payload.meta.ohlc.close;
+      syncPrimaryMetricKey();
+    }
     updateChartModeControl();
     buildMetricPanel();
     elements.symbolTitle.textContent = payload.meta.filename;
     updateSummary(payload.meta);
-    renderChart();
+    document.getElementById("marketSourceInfo").textContent = payload.meta.source
+      ? `来源：${payload.meta.source} · ${payload.meta.adjustment} · 实际数据 ${payload.meta.actualStart} 至 ${payload.meta.actualEnd} · 缺失交易日 ${payload.meta.missingDays}` : "本地 Excel";
+    marketStart.value = payload.meta.requestedStart || payload.meta.startDate;
+    marketEnd.value = payload.meta.requestedEnd || payload.meta.endDate;
+    renderChart(true);
     setDrawingMode("none");
-    setStatus(state.uploadMeta?.hasCandlestick ? "数据已导入 | 默认显示多指标视图，可切换到 K 线" : "数据已导入");
-  } catch (error) {
-    setStatus(error.message || "导入失败");
-  }
 }
 
 function bindMetricPanelEvents() {
@@ -1101,6 +1131,10 @@ elements.primaryMetricSelect.addEventListener("change", () => {
 });
 elements.chartModeSelect.addEventListener("change", () => {
   state.chartMode = elements.chartModeSelect.value;
+  if (["close", "candlestick"].includes(state.chartMode) && getOhlcKeys().close) {
+    elements.primaryMetricSelect.value = getOhlcKeys().close;
+    syncPrimaryMetricKey();
+  }
   renderChart();
   setDrawingMode(state.drawingMode);
 });
@@ -1142,7 +1176,7 @@ window.addEventListener("resize", () => {
   renderAnnotations();
 });
 
-chart.on("dataZoom", () => {
+chart.on("datazoom", () => {
   renderAnnotations();
 });
 
@@ -1178,3 +1212,166 @@ chart.setOption({
   dataZoom: [{ type: "inside" }, { type: "slider", bottom: 20, height: 32 }],
   series: [],
 });
+
+let dataLoadBusy = false;
+let selectedStock = null;
+let localDataset = null;
+let searchTimer;
+let searchGeneration = 0;
+let searchController;
+const stockInput = document.getElementById("stockSearch");
+const suggestions = document.getElementById("stockSuggestions");
+const searchHint = document.getElementById("stockSearchHint");
+const loadButton = document.getElementById("loadMarketButton");
+const marketStart = document.getElementById("marketStart");
+const marketEnd = document.getElementById("marketEnd");
+
+function localDate(value) {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+const today = new Date();
+marketEnd.value = localDate(today);
+marketEnd.max = localDate(today);
+const initialStart = new Date(today);
+initialStart.setDate(initialStart.getDate() - 90);
+marketStart.value = localDate(initialStart);
+marketStart.max = localDate(today);
+
+function setDataLoadBusy(busy) {
+  dataLoadBusy = busy;
+  loadButton.disabled = busy || !selectedStock;
+  elements.uploadButton.disabled = busy;
+  stockInput.disabled = busy;
+  marketStart.disabled = marketEnd.disabled = busy;
+}
+
+async function apiJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "请求参数无效，请检查日期和标的");
+  return payload;
+}
+
+function closeSuggestions() {
+  suggestions.hidden = true;
+  stockInput.setAttribute("aria-expanded", "false");
+}
+
+stockInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchController?.abort();
+  const generation = ++searchGeneration;
+  selectedStock = null;
+  loadButton.disabled = true;
+  closeSuggestions();
+  const keyword = stockInput.value.trim();
+  if (!keyword) { searchHint.textContent = "输入简称或代码，从候选列表选择标的"; return; }
+  searchHint.textContent = "正在查找候选标的…";
+  searchTimer = setTimeout(async () => {
+    searchController = new AbortController();
+    try {
+      const payload = await apiJson(`/api/market/search?q=${encodeURIComponent(keyword)}`, { signal: searchController.signal });
+      if (generation !== searchGeneration) return;
+      suggestions.replaceChildren();
+      for (const item of payload.items) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("role", "option");
+        button.textContent = `${item.name}　${item.code}`;
+        button.addEventListener("click", () => {
+          selectedStock = item;
+          stockInput.value = `${item.name} ${item.code}`;
+          closeSuggestions();
+          searchHint.textContent = `已选择 ${item.name} · ${item.code}`;
+          loadButton.disabled = dataLoadBusy;
+          loadMarket();
+        });
+        suggestions.append(button);
+      }
+      suggestions.hidden = !payload.items.length;
+      stockInput.setAttribute("aria-expanded", String(Boolean(payload.items.length)));
+      searchHint.textContent = payload.items.length ? "请选择候选标的，支持方向键和回车" : "未找到匹配标的";
+    } catch (error) {
+      if (generation === searchGeneration && error.name !== "AbortError") searchHint.textContent = error.message;
+    }
+  }, 700);
+});
+
+stockInput.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown" && !suggestions.hidden) {
+    event.preventDefault(); suggestions.querySelector("button")?.focus();
+  }
+  if (event.key === "Escape") closeSuggestions();
+});
+suggestions.addEventListener("keydown", (event) => {
+  const buttons = Array.from(suggestions.querySelectorAll("button"));
+  const index = buttons.indexOf(document.activeElement);
+  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+  }
+  if (event.key === "Escape") { closeSuggestions(); stockInput.focus(); }
+});
+document.addEventListener("click", (event) => { if (!event.target.closest(".symbol-search")) closeSuggestions(); });
+
+async function loadMarket() {
+  if (!selectedStock || dataLoadBusy) return;
+  if (!validRequestedDates()) {
+    setStatus("请输入有效的行情起止日期"); return;
+  }
+  const stock = { ...selectedStock };
+  const start = marketStart.value;
+  const end = marketEnd.value;
+  setDataLoadBusy(true);
+  setStatus("正在获取并校验前复权日线…");
+  try {
+    const payload = await apiJson("/api/market/history", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: stock.code, start, end }),
+    });
+    payload.meta.filename = `${stock.name} ${stock.code} · 前复权日线`;
+    payload.meta.requestedStart = start;
+    payload.meta.requestedEnd = end;
+    localDataset = null;
+    applyDataset(payload, "close");
+    setStatus(`已加载 ${payload.items.length} 个交易日 · 可切换走势线 / 蜡烛图`);
+  } catch (error) { setStatus(error.message); }
+  finally { setDataLoadBusy(false); }
+}
+loadButton.addEventListener("click", loadMarket);
+
+function updateRequestedDates() {
+  if (!validRequestedDates()) {
+    setStatus("请输入完整起止日期，开始日期须早于或等于结束日期"); return;
+  }
+  if (marketStart.value === state.uploadMeta?.requestedStart && marketEnd.value === state.uploadMeta?.requestedEnd) return;
+  if (selectedStock) { loadMarket(); return; }
+  if (!localDataset || dataLoadBusy) return;
+  const start = marketStart.value;
+  const end = marketEnd.value;
+  const items = localDataset.items.filter((row) => row.date >= start && row.date <= end);
+  if (!items.length) { setStatus("所设区间内没有本地行情数据"); return; }
+  applyDataset({ items, meta: { ...localDataset.meta, points: items.length, requestedStart: start, requestedEnd: end } }, state.chartMode);
+  setStatus(`已显示 ${start} 至 ${end}`);
+}
+function validRequestedDates() {
+  return [marketStart, marketEnd].every((input) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(input.value) && Number(input.value.slice(0, 4)) >= 1900 && input.validity.valid
+  ) && marketStart.value <= marketEnd.value;
+}
+
+// Native date inputs emit change for partial years (e.g. 0020).
+// Commit only after leaving the pair of date fields, never during editing.
+for (const input of [marketStart, marketEnd]) {
+  input.addEventListener("blur", (event) => {
+    if ([marketStart, marketEnd, loadButton].includes(event.relatedTarget)) return;
+    updateRequestedDates();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); input.blur(); }
+  });
+}
+
+apiJson("/api/market/status").then((result) => {
+  document.getElementById("marketConnectionStatus").textContent = result.message;
+}).catch(() => { document.getElementById("marketConnectionStatus").textContent = "无法读取 Quant 数据源状态"; });

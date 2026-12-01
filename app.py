@@ -6,6 +6,9 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
+from datetime import date
+from urllib.parse import urlsplit
+from typing import Literal
 
 import pandas as pd
 import uvicorn
@@ -14,12 +17,61 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
+from pydantic import BaseModel, Field, SecretStr
+import ifind_data
+import market_data
 
 BASE_DIR = Path(__file__).resolve().parent
 
 app = FastAPI(title="股价走势复盘")
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+
+class IfindConfig(BaseModel):
+    token: SecretStr
+    token_type: Literal["refresh_token", "access_token"] = "refresh_token"
+
+
+class IfindHistory(BaseModel):
+    code: str = Field(max_length=12)
+    start: date
+    end: date
+
+
+def ifind_status():
+    return {"configured": ifind_data.configured()}
+
+
+def ifind_config(body: IfindConfig, request: Request):
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc != request.headers.get("host"):
+        raise HTTPException(403, "请从本工具页面设置密钥")
+    try:
+        ifind_data.save_token(body.token.get_secret_value(), body.token_type)
+    except (ValueError, OSError):
+        raise HTTPException(400, "API token 保存失败，请检查凭证格式和本地配置目录权限")
+    return {"configured": True}
+
+
+def ifind_search(q: str):
+    try:
+        return {"items": ifind_data.search_stocks(q)}
+    except ifind_data.IfindError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def ifind_history(body: IfindHistory):
+    try:
+        frame = ifind_data.fetch_daily(body.code, body.start, body.end)
+    except ifind_data.IfindError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    items, meta = _parse_excel_dataframe(frame)
+    return {"items": items, "meta": {
+        **meta, "filename": f"{body.code} · iFinD 日线", "source": "ifind",
+        "requestedStart": body.start.isoformat(), "requestedEnd": body.end.isoformat(),
+        "adjustment": "不复权", "volumeUnit": "iFinD 原始单位", "provider": "iFinD HTTP API",
+    }}
 
 
 def _normalize_text(value: object) -> str:
@@ -176,6 +228,29 @@ def _parse_excel_dataframe(df: pd.DataFrame) -> tuple[list[dict[str, object]], d
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request) -> HTMLResponse:
     return templates.TemplateResponse("index.html", {"request": request})
+
+
+@app.get("/api/market/status")
+def market_status():
+    return market_data.status()
+
+
+@app.get("/api/market/search")
+def market_search(q: str):
+    try:
+        return {"items": market_data.search_stocks(q)}
+    except market_data.MarketError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/market/history")
+def market_history(body: IfindHistory):
+    try:
+        frame, source_meta = market_data.fetch_daily(body.code, body.start, body.end)
+        items, meta = _parse_excel_dataframe(frame)
+        return {"items": items, "meta": {**meta, **source_meta, "filename": f"{body.code} · 前复权日线"}}
+    except market_data.MarketError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.post("/api/upload")

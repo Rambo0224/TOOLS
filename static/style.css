@@ -146,6 +146,21 @@ h1 {
   align-items: end;
 }
 
+.market-grid { display: grid; grid-template-columns: minmax(220px, 2fr) 1fr 1fr 130px; gap: 10px; align-items: start; margin-bottom: 12px; }
+.market-grid > button { margin-top: 20px; }
+.symbol-search { position: relative; }
+.stock-suggestions { position: absolute; top: 62px; left: 0; right: 0; z-index: 20; padding: 4px; background: white; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.stock-suggestions button { display: flex; justify-content: space-between; width: 100%; padding: 9px; border: 0; background: white; text-align: left; cursor: pointer; }
+.stock-suggestions button:hover, .stock-suggestions button:focus { background: var(--paper); }
+.ifind-settings { margin: 8px 0 16px; color: var(--ink-soft); font-size: 12px; }
+.ifind-settings summary { cursor: pointer; }
+.ifind-key-row { display: flex; gap: 8px; max-width: 600px; }
+.ifind-key-row button { white-space: nowrap; }
+.ifind-key-row select { width: 190px; flex-shrink: 0; }
+@media (max-width: 760px) { .ifind-key-row { flex-wrap: wrap; } }
+button:disabled { opacity: .5; cursor: wait; }
+@media (max-width: 760px) { .market-grid { grid-template-columns: 1fr 1fr; } .symbol-search { grid-column: 1 / -1; } .market-grid > button { margin-top: 0; } }
+
 .import-grid-wide {
   grid-template-columns: minmax(320px, 1fr) 160px 142px;
 }

@@ -8,15 +8,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Source+Serif+4:wght@600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
-  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <script src="/static/vendor/echarts.min.js"></script>
 </head>
 <body>
   <div class="page-shell">
     <header class="topbar">
       <div>
         <p class="eyebrow">Price Review Studio</p>
-        <h1>Excel 多指标复盘</h1>
-        <p class="hero-copy">导入 Excel 后，先筛选指标，再指定左右轴和图形类型。气泡、鼠标读数和标注都以当前主指标为准。</p>
+        <h1>行情走势复盘</h1>
+        <p class="hero-copy">搜索股票或导入 Excel，切换收盘价走势线与蜡烛图，记录你的复盘观察。</p>
       </div>
       <div class="status-card">
         <span>状态</span>
@@ -32,6 +32,18 @@
         </div>
         <p class="section-desc">系统会自动识别日期列，并将其余可解析数值列全部纳入指标池。</p>
       </div>
+      <div class="market-grid">
+        <div class="field symbol-search">
+          <label for="stockSearch">搜索 A 股简称 / 代码</label>
+          <input id="stockSearch" type="search" placeholder="例如：茅台 / 600519" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="stockSuggestions" aria-expanded="false">
+          <div id="stockSuggestions" class="stock-suggestions" role="listbox" hidden></div>
+          <p id="stockSearchHint" class="section-desc" role="status">输入简称或代码，从候选列表选择标的</p>
+        </div>
+        <div class="field"><label for="marketStart">开始日期</label><input id="marketStart" type="date"></div>
+        <div class="field"><label for="marketEnd">结束日期</label><input id="marketEnd" type="date"></div>
+        <button id="loadMarketButton" class="primary-button" disabled>加载行情</button>
+      </div>
+      <p id="marketConnectionStatus" class="section-desc" role="status">正在检查 Quant 数据源…</p>
       <div class="import-grid">
         <div class="field field-file">
           <label for="excelInput">Excel 文件</label>
@@ -44,7 +56,8 @@
 
     <section class="panel summary-panel">
       <div class="summary-main">
-        <p class="summary-label">当前文件</p>
+        <p class="summary-label">当前数据</p>
+        <p id="marketSourceInfo" class="section-desc"></p>
         <h2 id="symbolTitle">尚未导入</h2>
       </div>
       <div class="summary-metrics">
@@ -95,7 +108,8 @@
           <span>图表视图</span>
           <select id="chartModeSelect">
             <option value="multi">多指标</option>
-            <option value="candlestick">K 线</option>
+            <option value="close">走势线（收盘价）</option>
+            <option value="candlestick">蜡烛图</option>
           </select>
         </label>
         <p class="primary-metric-note">气泡定位和鼠标读数都以这条主指标为准。</p>
@@ -163,7 +177,7 @@
         <div id="annotationLayer" class="annotation-layer"></div>
       </div>
 
-      <p class="chart-tip">滚轮和底部滑块可以调时间区间；气泡模式下点击绘图区会按主指标最近日期插入气泡。</p>
+      <p class="chart-tip">默认显示全部行情区间。拖动底部滑动条两端调整范围，拖动中间选区平移；气泡模式下点击绘图区插入气泡。</p>
     </section>
   </div>
 
