@@ -1230,7 +1230,9 @@ function localDate(value) {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
 }
 const today = new Date();
-marketEnd.value = localDate(today);
+const defaultEnd = new Date(today);
+defaultEnd.setDate(defaultEnd.getDate() - 1);
+marketEnd.value = localDate(defaultEnd);
 marketEnd.max = localDate(today);
 const initialStart = new Date(today);
 initialStart.setDate(initialStart.getDate() - 90);
